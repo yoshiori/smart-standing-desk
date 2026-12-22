@@ -1,0 +1,263 @@
+# FlexiSpot EN1B (controller E1B-JA) driven by an M5Stack Core over the RJ45 bus.
+# The original control panel is unplugged; this device is the only thing driving the bus.
+#
+# Wiring (RJ45 pin -> M5Stack):
+#   4 (wake, held HIGH) <- G5 (GPIO5)
+#   5 (controller TX)   -> R2 (GPIO16)
+#   6 (to controller)   <- T2 (GPIO17)
+#   7 (GND)             -- G
+#
+# Move commands repeat every 40ms, close to the original panel (every 30-50ms).
+#
+# LAN API (ESPHome web_server, see https://esphome.io/web-api/):
+#   GET  /sensor/Desk%20height
+#   POST /button/Stand/press, /button/Sit/press, /button/Stop/press, /button/Memory%201/press
+#   POST /number/Target%20height/set?value=100   (needs a Content-Length header)
+esphome:
+  name: desk
+  friendly_name: Desk
+
+esp32:
+  board: m5stack-core-esp32
+  framework:
+    type: esp-idf
+
+external_components:
+  source: github://iMicknl/LoctekMotion_IoT
+  components: [loctekmotion_desk_height]
+
+logger:
+  level: DEBUG
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+
+ota:
+  platform: esphome
+  password: !secret ota_password
+
+web_server:
+  port: 80
+  version: 3
+
+substitutions:
+  min_height: "74"
+  max_height: "123"
+  # The desk coasts after the last move command: about 2 cm going up, 1.4 cm going down.
+  up_margin: "2.0"
+  down_margin: "1.4"
+
+uart:
+  - id: desk_uart
+    baud_rate: 9600
+    rx_pin: GPIO16
+    tx_pin: GPIO17
+
+output:
+  # Hold the speaker DAC pin low so the floating pin does not make the speaker whine.
+  - platform: gpio
+    id: speaker_mute
+    pin: GPIO25
+  - platform: ledc
+    id: backlight_pwm
+    pin: GPIO32
+
+light:
+  - platform: monochromatic
+    id: backlight
+    output: backlight_pwm
+    restore_mode: ALWAYS_ON
+    internal: true
+
+sensor:
+  - platform: loctekmotion_desk_height
+    id: desk_height
+    name: Desk height
+    uart_id: desk_uart
+
+switch:
+  - platform: gpio
+    id: wake_line
+    name: Wake line
+    pin: GPIO5
+    restore_mode: ALWAYS_ON
+    entity_category: config
+  - platform: uart
+    id: switch_up
+    name: Up
+    uart_id: desk_uart
+    data: [0x9b, 0x06, 0x02, 0x01, 0x00, 0xfc, 0xa0, 0x9d]
+    send_every: 40ms
+    internal: true
+  - platform: uart
+    id: switch_down
+    name: Down
+    uart_id: desk_uart
+    data: [0x9b, 0x06, 0x02, 0x02, 0x00, 0x0c, 0xa0, 0x9d]
+    send_every: 40ms
+    internal: true
+
+script:
+  # Stops an up/down command stream without sending anything else.
+  - id: cancel_manual_move
+    then:
+      - script.stop: move_to_target
+      - script.stop: move_timeout
+      - switch.turn_off: switch_up
+      - switch.turn_off: switch_down
+  # Safety net: never keep sending a move command for longer than this.
+  - id: move_timeout
+    mode: restart
+    then:
+      - delay: 30s
+      - script.execute: stop_desk
+      - logger.log: "Move timeout: stopped"
+  - id: stop_desk
+    then:
+      - script.stop: move_to_target
+      - switch.turn_off: switch_up
+      - switch.turn_off: switch_down
+      # Sending an "idle" frame interrupts a preset move.
+      - uart.write:
+          id: desk_uart
+          data: [0x9b, 0x06, 0x02, 0x00, 0x00, 0x6c, 0xa1, 0x9d]
+  - id: move_to_target
+    parameters:
+      target: float
+    mode: restart
+    then:
+      - script.execute: move_timeout
+      - if:
+          condition:
+            lambda: return target > id(desk_height).state;
+          then:
+            - switch.turn_on: switch_up
+            - wait_until:
+                lambda: return id(desk_height).state >= target - ${up_margin};
+          else:
+            - switch.turn_on: switch_down
+            - wait_until:
+                lambda: return id(desk_height).state <= target + ${down_margin};
+      - switch.turn_off: switch_up
+      - switch.turn_off: switch_down
+      - script.stop: move_timeout
+
+number:
+  - platform: template
+    id: target_height
+    name: Target height
+    min_value: ${min_height}
+    max_value: ${max_height}
+    step: 0.5
+    unit_of_measurement: cm
+    optimistic: true
+    set_action:
+      # Pass x: the number's own state is not updated yet inside set_action.
+      - script.execute:
+          id: move_to_target
+          target: !lambda return x;
+
+button:
+  - platform: template
+    id: stop
+    name: Stop
+    on_press:
+      - script.execute: stop_desk
+  # Memory positions are stored in the controller, so they work without the panel.
+  # This desk: memory 2 = standing (105 cm), memory 3 = sitting (74 cm). Memory 4 is unused.
+  - platform: template
+    id: preset_1
+    name: Memory 1
+    on_press:
+      - script.execute: cancel_manual_move
+      - uart.write:
+          id: desk_uart
+          data: [0x9b, 0x06, 0x02, 0x04, 0x00, 0xac, 0xa3, 0x9d]
+  - platform: template
+    id: stand
+    name: Stand
+    on_press:
+      - script.execute: cancel_manual_move
+      - uart.write:
+          id: desk_uart
+          data: [0x9b, 0x06, 0x02, 0x08, 0x00, 0xac, 0xa6, 0x9d]
+  - platform: template
+    id: sit
+    name: Sit
+    on_press:
+      - script.execute: cancel_manual_move
+      - uart.write:
+          id: desk_uart
+          data: [0x9b, 0x06, 0x02, 0x10, 0x00, 0xac, 0xac, 0x9d]
+
+binary_sensor:
+  # Left: stop. Middle/right: up/down while held.
+  - platform: gpio
+    id: button_a
+    pin: { number: GPIO39, inverted: true }
+    on_press:
+      - script.execute: stop_desk
+  - platform: gpio
+    id: button_b
+    pin: { number: GPIO38, inverted: true }
+    on_press:
+      - script.stop: move_to_target
+      - switch.turn_off: switch_down
+      - switch.turn_on: switch_up
+      - script.execute: move_timeout
+    on_release:
+      - switch.turn_off: switch_up
+  - platform: gpio
+    id: button_c
+    pin: { number: GPIO37, inverted: true }
+    on_press:
+      - script.stop: move_to_target
+      - switch.turn_off: switch_up
+      - switch.turn_on: switch_down
+      - script.execute: move_timeout
+    on_release:
+      - switch.turn_off: switch_down
+
+font:
+  - file: "gfonts://Roboto Mono@700"
+    id: font_big
+    size: 72
+  - file: "gfonts://Roboto"
+    id: font_small
+    size: 20
+
+spi:
+  clk_pin: GPIO18
+  mosi_pin: GPIO23
+  miso_pin: GPIO19
+
+display:
+  - platform: mipi_spi
+    id: lcd
+    model: M5CORE
+    # Redrawn only by the interval below: a full redraw blocks the loop long enough
+    # to break the move command stream, so the desk moved in jerks.
+    update_interval: never
+    lambda: |-
+      it.fill(Color::BLACK);
+      if (id(desk_height).has_state()) {
+        it.printf(160, 100, id(font_big), Color(0xFFFFFF), TextAlign::CENTER, "%.1f", id(desk_height).state);
+      } else {
+        it.print(160, 100, id(font_big), Color(0x888888), TextAlign::CENTER, "--");
+      }
+      it.print(160, 160, id(font_small), Color(0xAAAAAA), TextAlign::CENTER, "cm");
+      it.print(65, 215, id(font_small), Color(0xAAAAAA), TextAlign::CENTER, "STOP");
+      it.print(160, 215, id(font_small), Color(0xAAAAAA), TextAlign::CENTER, "UP");
+      it.print(255, 215, id(font_small), Color(0xAAAAAA), TextAlign::CENTER, "DOWN");
+
+interval:
+  - interval: 1s
+    then:
+      - if:
+          condition:
+            and:
+              - switch.is_off: switch_up
+              - switch.is_off: switch_down
+          then:
+            - component.update: lcd

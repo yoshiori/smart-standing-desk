@@ -1,0 +1,33 @@
+# Read-only test: listen to the desk controller's TX line and log the height.
+# Wiring (no level shifter, read-only): RJ45 pin 6 (desk TX) -> GPIO16, RJ45 pin 7 (GND) -> GND.
+# Nothing is driven toward the desk: no UART TX pin, no wake (pin 4) output.
+esphome:
+  name: desk-readonly
+
+esp32:
+  board: m5stack-core-esp32
+  framework:
+    type: esp-idf
+
+external_components:
+  source: github://iMicknl/LoctekMotion_IoT
+  components: [loctekmotion_desk_height]
+
+logger:
+  level: DEBUG
+
+uart:
+  - id: desk_uart
+    baud_rate: 9600
+    rx_pin: GPIO16
+    debug:
+      direction: RX
+      dummy_receiver: false
+      after:
+        delimiter: [0x9D]
+
+sensor:
+  - platform: loctekmotion_desk_height
+    id: desk_height
+    name: Desk height
+    uart_id: desk_uart

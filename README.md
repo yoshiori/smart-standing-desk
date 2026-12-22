@@ -1,0 +1,57 @@
+# smart-standing-desk
+
+Control a FlexiSpot EN1B standing desk from the LAN with an M5Stack Core running ESPHome,
+so that agents (Hermes, Claude Code) can make me stand up at the right moments.
+
+The desk's controller box (label `E1B-JA`) speaks the same RJ45 UART protocol as the
+desks supported by [iMicknl/LoctekMotion_IoT](https://github.com/iMicknl/LoctekMotion_IoT).
+The original control panel is unplugged: with it connected, the panel holds the command
+line at 5V and the M5Stack's commands are ignored.
+
+## Hardware
+
+- FlexiSpot EN1B, controller `E1B-JA`
+- M5Stack Core (Basic / Gray, ESP32)
+- RJ45 splitter (all 8 wires in parallel), two LAN cables, RJ45-to-screw-terminal adapter
+
+| RJ45 pin | Role | M5Stack |
+|---|---|---|
+| 4 | Wake line: controller listens only while HIGH | G5 (GPIO5), held HIGH |
+| 5 | Controller TX (height frames), 5V | R2 (GPIO16) |
+| 6 | Commands to the controller, 5V | T2 (GPIO17) |
+| 7 | GND | G |
+| 8 | +5V | not connected (M5Stack is powered over USB) |
+
+Pins 5 and 6 are 5V signals wired straight to 3.3V ESP32 pins, without a level shifter.
+This is outside the ESP32 spec; it works on a spare M5Stack.
+
+## Setup
+
+```sh
+uv tool install esphome
+cp esphome/secrets.yaml.example esphome/secrets.yaml   # fill in Wi-Fi
+esphome run --device /dev/ttyUSB0 esphome/desk.yaml     # first flash over USB
+esphome run esphome/desk.yaml                            # later: over the air
+```
+
+## LAN API
+
+ESPHome `web_server` (v3). URLs use the entity names; POST needs a `Content-Length` header.
+
+```sh
+DESK=192.168.0.15
+curl -s http://$DESK/sensor/Desk%20height
+curl -s -X POST -H 'Content-Length: 0' http://$DESK/button/Stand/press   # memory 2, 105 cm
+curl -s -X POST -H 'Content-Length: 0' http://$DESK/button/Sit/press     # memory 3, 74 cm
+curl -s -X POST -H 'Content-Length: 0' http://$DESK/button/Stop/press
+curl -s -X POST -H 'Content-Length: 0' "http://$DESK/number/Target%20height/set?value=100"
+```
+
+Memory positions live in the controller, so they still work with the panel unplugged.
+The M5Stack's own buttons: left = stop, middle = up while held, right = down while held.
+
+## Diagnostics
+
+- `esphome/diagnostics/desk-readonly.yaml`: listen only, log every frame from the controller
+- `esphome/diagnostics/desk-level.yaml`: count edges on GPIO16 (is the wire actually connected?)
+- `tools/decode-height.awk`: turn logged height frames into numbers

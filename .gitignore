@@ -1,0 +1,4 @@
+# ESPHome build output and local secrets (Wi-Fi password, OTA password)
+.esphome/
+secrets.yaml
+*.log

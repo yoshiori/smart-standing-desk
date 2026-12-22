@@ -1,0 +1,33 @@
+# Diagnostic: report the level of GPIO16 and how many edges it sees per second.
+# Read-only: GPIO16 is input only.
+esphome:
+  name: desk-level
+
+esp32:
+  board: m5stack-core-esp32
+  framework:
+    type: esp-idf
+
+logger:
+  level: DEBUG
+
+binary_sensor:
+  - platform: gpio
+    name: G16 level
+    pin:
+      number: GPIO16
+      allow_other_uses: true
+    filters: []
+
+sensor:
+  - platform: pulse_counter
+    name: G16 edges per min
+    pin:
+      number: GPIO16
+      allow_other_uses: true
+    count_mode:
+      rising_edge: INCREMENT
+      falling_edge: INCREMENT
+    use_pcnt: true
+    internal_filter: 1us
+    update_interval: 2s
