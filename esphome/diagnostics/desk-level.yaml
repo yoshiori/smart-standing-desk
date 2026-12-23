@@ -1,5 +1,5 @@
 # Diagnostic: report the level of GPIO16 and how many edges it sees per second.
-# Read-only: GPIO16 is input only.
+# Read-only: GPIO16 is input only, pulled up because the diode only pulls the line down.
 esphome:
   name: desk-level
 
@@ -17,6 +17,9 @@ binary_sensor:
     pin:
       number: GPIO16
       allow_other_uses: true
+      mode:
+        input: true
+        pullup: true
     filters: []
 
 sensor:
@@ -25,6 +28,9 @@ sensor:
     pin:
       number: GPIO16
       allow_other_uses: true
+      mode:
+        input: true
+        pullup: true
     count_mode:
       rising_edge: INCREMENT
       falling_edge: INCREMENT

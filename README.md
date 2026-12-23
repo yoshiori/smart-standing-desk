@@ -8,6 +8,12 @@ desks supported by [iMicknl/LoctekMotion_IoT](https://github.com/iMicknl/LoctekM
 The original control panel is unplugged: with it connected, the panel holds the command
 line at 5V and the M5Stack's commands are ignored.
 
+> [!WARNING]
+> Use this at your own risk. It is a personal project, tested on one desk, and not affiliated
+> with FlexiSpot. Wiring mistakes can damage the controller, the ESP32 or the desk. Commands
+> move heavy furniture near people, possibly from another room: keep the area clear and the
+> desk's power plug within reach. The LAN API has no password, so do not expose it to the internet.
+
 ## Hardware
 
 - FlexiSpot EN1B, controller `E1B-JA`
@@ -103,3 +109,8 @@ The M5Stack's own buttons: left = stop, middle = up while held, right = down whi
 - `esphome/diagnostics/desk-readonly.yaml`: listen only, log every frame from the controller
 - `esphome/diagnostics/desk-level.yaml`: count edges on GPIO16 (is the wire actually connected?)
 - `tools/decode-height.awk`: turn logged height frames into numbers
+
+## License
+
+[MIT](LICENSE). The height sensor component and the command frames come from
+[iMicknl/LoctekMotion_IoT](https://github.com/iMicknl/LoctekMotion_IoT) (MIT, Mick Vleeshouwer).

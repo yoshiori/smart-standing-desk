@@ -1,5 +1,6 @@
 # Read-only test: listen to the desk controller's TX line and log the height.
-# Wiring (no level shifter, read-only): RJ45 pin 6 (desk TX) -> GPIO16, RJ45 pin 7 (GND) -> GND.
+# Wiring: RJ45 pin 5 (controller TX, 5V) -> GPIO16 through a diode, cathode to the RJ45 side;
+# RJ45 pin 7 (GND) -> GND. See the README.
 # Nothing is driven toward the desk: no UART TX pin, no wake (pin 4) output.
 esphome:
   name: desk-readonly
@@ -19,7 +20,12 @@ logger:
 uart:
   - id: desk_uart
     baud_rate: 9600
-    rx_pin: GPIO16
+    # The diode only pulls the line down; the pull-up supplies the HIGH level.
+    rx_pin:
+      number: GPIO16
+      mode:
+        input: true
+        pullup: true
     debug:
       direction: RX
       dummy_receiver: false
