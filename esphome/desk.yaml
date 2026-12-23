@@ -12,9 +12,12 @@
 # Move commands repeat every 40ms, close to the original panel (every 30-50ms).
 #
 # LAN API (ESPHome web_server, see https://esphome.io/web-api/):
-#   GET  /sensor/Desk%20height
-#   POST /button/Memory%201/press (also 2 and 3), /button/Stop/press
-#   POST /number/Target%20height/set?value=100   (needs a Content-Length header)
+#   GET  /sensor/height, /text_sensor/save_result
+#   POST /button/{memory_1,memory_2,memory_3,stop,wake}/press
+#   POST /button/{save_memory_1,save_memory_2,save_memory_3}/press
+#   POST /number/move_to_height/set?value=100
+#   (POST needs a Content-Length header.) The URLs use the entity names as they are, so the
+#   names are written in snake_case.
 esphome:
   name: desk
   friendly_name: Desk
@@ -22,9 +25,7 @@ esphome:
   # reboots, the controller is still awake and the height stays unknown, so make it wake again.
   on_boot:
     then:
-      - switch.turn_off: wake_line
-      - delay: ${wake_reset_time}
-      - switch.turn_on: wake_line
+      - script.execute: wake_controller
 
 esp32:
   board: m5stack-core-esp32
@@ -77,6 +78,9 @@ globals:
   - id: preset_sent_at
     type: uint32_t
     initial_value: "0"
+  - id: save_count
+    type: uint32_t
+    initial_value: "0"
 
 uart:
   - id: desk_uart
@@ -108,7 +112,7 @@ light:
 sensor:
   - platform: loctekmotion_desk_height
     id: desk_height
-    name: Desk height
+    name: height
     uart_id: desk_uart
     on_value:
       - lambda: |-
@@ -117,14 +121,23 @@ sensor:
             id(last_moved_at) = millis();
           }
           id(last_height) = x;
+          id(move_to_height).publish_state(x);
+
+text_sensor:
+  # The web server answers 200 to every button press, so the outcome of a save is reported here:
+  # "<count> sent|refused memory_<n> <height> cm".
+  - platform: template
+    id: save_result
+    name: save_result
+    update_interval: never
 
 switch:
   - platform: gpio
     id: wake_line
-    name: Wake line
     pin: GPIO5
     restore_mode: ALWAYS_OFF  # on_boot raises it
-    entity_category: config
+    # Left LOW, the controller ignores every command, Stop included.
+    internal: true
   - platform: uart
     id: switch_up
     name: Up
@@ -141,6 +154,22 @@ switch:
     internal: true
 
 script:
+  # Makes the controller report its height again. It hears no command, Stop included, while the
+  # line is LOW, so this does nothing while the desk moves.
+  - id: wake_controller
+    mode: single
+    then:
+      - if:
+          condition:
+            lambda: |-
+              const uint32_t now = millis();
+              const bool moving = id(last_moved_at) != 0 && now - id(last_moved_at) < ${moving_window_ms};
+              const bool starting = id(preset_sent_at) != 0 && now - id(preset_sent_at) < ${preset_start_window_ms};
+              return !moving && !starting && !id(switch_up).state && !id(switch_down).state;
+          then:
+            - switch.turn_off: wake_line
+            - delay: ${wake_reset_time}
+            - switch.turn_on: wake_line
   # Stops an up/down command stream without sending anything else.
   - id: cancel_manual_move
     then:
@@ -223,10 +252,15 @@ script:
             - script.execute:
                 id: press_memory_key
                 position: !lambda return position;
+            - text_sensor.template.publish:
+                id: save_result
+                state: !lambda |-
+                  return str_sprintf("%u sent memory_%d %.1f cm", (unsigned) ++id(save_count), position, id(desk_height).state);
           else:
-            - logger.log:
-                level: WARN
-                format: "Memory not saved: the desk is moving or its height is unknown"
+            - text_sensor.template.publish:
+                id: save_result
+                state: !lambda |-
+                  return str_sprintf("%u refused memory_%d %.1f cm", (unsigned) ++id(save_count), position, id(desk_height).state);
   - id: move_to_target
     parameters:
       target: float
@@ -250,15 +284,17 @@ script:
 
 number:
   - platform: template
-    id: target_height
-    name: Target height
+    id: move_to_height
+    name: move_to_height
+    # Shows the current height (see desk_height). Without a lambda, ESPHome would report
+    # min_value as the state before anything is set.
+    lambda: return {};
+    update_interval: never
     min_value: ${min_height}
     max_value: ${max_height}
     step: 0.5
     unit_of_measurement: cm
-    optimistic: true
     set_action:
-      # Pass x: the number's own state is not updated yet inside set_action.
       - script.execute:
           id: move_to_target
           target: !lambda return x;
@@ -266,14 +302,20 @@ number:
 button:
   - platform: template
     id: stop
-    name: Stop
+    name: stop
     on_press:
       - script.execute: stop_desk
+  - platform: template
+    id: wake
+    name: wake
+    entity_category: config
+    on_press:
+      - script.execute: wake_controller
   # Memory positions are stored in the controller, so they work without the panel.
   # What each position is for is up to the caller (see bin/desk).
   - platform: template
     id: preset_1
-    name: Memory 1
+    name: memory_1
     on_press:
       - script.execute: cancel_manual_move
       - script.execute:
@@ -281,7 +323,7 @@ button:
           position: 1
   - platform: template
     id: preset_2
-    name: Memory 2
+    name: memory_2
     on_press:
       - script.execute: cancel_manual_move
       - script.execute:
@@ -289,7 +331,7 @@ button:
           position: 2
   - platform: template
     id: preset_3
-    name: Memory 3
+    name: memory_3
     on_press:
       - script.execute: cancel_manual_move
       - script.execute:
@@ -297,7 +339,7 @@ button:
           position: 3
   - platform: template
     id: save_1
-    name: Save memory 1
+    name: save_memory_1
     entity_category: config
     on_press:
       - script.execute:
@@ -305,7 +347,7 @@ button:
           position: 1
   - platform: template
     id: save_2
-    name: Save memory 2
+    name: save_memory_2
     entity_category: config
     on_press:
       - script.execute:
@@ -313,7 +355,7 @@ button:
           position: 2
   - platform: template
     id: save_3
-    name: Save memory 3
+    name: save_memory_3
     entity_category: config
     on_press:
       - script.execute:

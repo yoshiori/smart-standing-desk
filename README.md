@@ -72,17 +72,26 @@ python3 -m unittest discover -s tests
 
 ## LAN API
 
-ESPHome `web_server` (v3). URLs use the entity names; POST needs a `Content-Length` header.
+ESPHome `web_server` (v3), without a password. POST needs a `Content-Length` header.
+
+| Request | Effect |
+|---|---|
+| `GET /sensor/height` | current height |
+| `POST /button/memory_1/press` (also `_2`, `_3`) | move to a height stored in the controller |
+| `POST /button/stop/press` | stop |
+| `POST /number/move_to_height/set?value=100` | move to any height, 74 to 123 cm in 0.5 cm steps |
+| `POST /button/save_memory_1/press` (also `_2`, `_3`) | overwrite a stored height with the current one |
+| `GET /text_sensor/save_result` | outcome of the last save, e.g. `3 sent memory_2 105.0 cm` |
+| `POST /button/wake/press` | make the controller report its height again (takes 3 s, ignored while moving) |
 
 ```sh
-DESK=192.168.0.15
-curl -s http://$DESK/sensor/Desk%20height
-curl -s -X POST -H 'Content-Length: 0' http://$DESK/button/Memory%202/press   # 105 cm on this desk
-curl -s -X POST -H 'Content-Length: 0' http://$DESK/button/Memory%203/press   # 74 cm on this desk
-curl -s -X POST -H 'Content-Length: 0' http://$DESK/button/Stop/press
-curl -s -X POST -H 'Content-Length: 0' http://$DESK/button/Save%20memory%201/press   # overwrites it
-curl -s -X POST -H 'Content-Length: 0' "http://$DESK/number/Target%20height/set?value=100"
+curl -s http://192.168.0.15/sensor/height
+curl -s -X POST -H 'Content-Length: 0' http://192.168.0.15/button/memory_2/press
 ```
+
+A button always answers 200, even when a save is refused because the desk is moving or stopped
+less than about 3 s ago. Read `save_result`: its number goes up with every attempt, and it says
+`sent` or `refused`. The controller itself does not confirm a save.
 
 Memory positions live in the controller, so they still work with the panel unplugged.
 The controller runs a preset to its end by itself, so Stop interrupts it with one brief up/down

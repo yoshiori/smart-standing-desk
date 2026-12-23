@@ -6,15 +6,15 @@ import json
 import os
 import sys
 import time
-import urllib.parse
 import urllib.request
 
 DEFAULT_URL = "http://192.168.0.15"
 DEFAULT_TIMEOUT_S = 3.0
 # Which of the control box's memory positions this desk uses for what.
 MEMORY = {"stand": 2, "sit": 3}
-# The M5Stack silently ignores a save this soon after a move command (preset_start_window_ms).
-DEFAULT_SETTLE_S = 3.2
+# The M5Stack reports a save about half a second after the request.
+SAVE_POLLS = 10
+SAVE_POLL_INTERVAL_S = 0.3
 # The M5Stack misses an occasional request while it redraws its screen.
 ATTEMPTS = 3
 
@@ -32,11 +32,7 @@ class Desk:
         self.timeout = timeout
 
     def height(self):
-        reply = self._request("GET", "/sensor/Desk%20height", ATTEMPTS)
-        try:
-            value = json.loads(reply)["value"]
-        except (ValueError, KeyError, TypeError) as e:
-            raise DeskError(f"unexpected reply from {self.url}: {reply[:80]!r}") from e
+        value = self._read("/sensor/height")
         if value is None:
             raise DeskError("the M5Stack answers but does not know the height; "
                             "check the GND wire and the LAN cable to the control box")
@@ -45,27 +41,41 @@ class Desk:
     def move(self, position):
         self.height()  # refuse to move a desk that cannot be read
         try:
-            self._press(f"Memory {MEMORY[position]}", attempts=1)
+            self._press(f"memory_{MEMORY[position]}", attempts=1)
         except DeskError as e:
             # A second press could reach a desk that is already moving.
             raise DeskError(f"{e}\nnot sent again: the desk may be moving, "
                             "check it with `desk status`") from e
 
-    def save(self, position, settle):
+    def save(self, position):
         """Overwrite a memory position with the current height, and return that height."""
-        before = self.height()
-        time.sleep(settle)
         height = self.height()
-        if height != before:
-            raise DeskError("not saved: the desk is moving; try again once it stops")
-        self._press(f"Save memory {MEMORY[position]}", attempts=1)
-        return height
+        previous = self._read("/text_sensor/save_result")
+        self._press(f"save_memory_{MEMORY[position]}", attempts=1)
+        for _ in range(SAVE_POLLS):
+            time.sleep(SAVE_POLL_INTERVAL_S)
+            # Each result starts with a new number, so a changed one belongs to this save.
+            result = self._read("/text_sensor/save_result")
+            if result != previous:
+                if f" sent memory_{MEMORY[position]} " in result:
+                    return height
+                raise DeskError("not saved: the desk is moving or has only just stopped; "
+                                "try again in a few seconds")
+        raise DeskError("the M5Stack did not report whether it saved the height; "
+                        f"check with `desk {position}`")
 
     def stop(self):
-        self._press("Stop", ATTEMPTS)
+        self._press("stop", ATTEMPTS)
+
+    def _read(self, path):
+        reply = self._request("GET", path, ATTEMPTS)
+        try:
+            return json.loads(reply)["value"]
+        except (ValueError, KeyError, TypeError) as e:
+            raise DeskError(f"unexpected reply from {self.url}: {reply[:80]!r}") from e
 
     def _press(self, button, attempts):
-        self._request("POST", f"/button/{urllib.parse.quote(button)}/press", attempts)
+        self._request("POST", f"/button/{button}/press", attempts)
 
     def _request(self, method, path, attempts):
         # ESPHome rejects a POST without Content-Length, which an empty body adds.
@@ -100,8 +110,7 @@ def main():
         elif command == "stop":
             desk.stop()
         elif command == "save":
-            settle = float(os.environ.get("DESK_SETTLE", DEFAULT_SETTLE_S))
-            print(f"{args.position}: {desk.save(args.position, settle):.1f} cm")
+            print(f"{args.position}: {desk.save(args.position):.1f} cm")
         else:
             desk.move(command)
     except DeskError as e:
