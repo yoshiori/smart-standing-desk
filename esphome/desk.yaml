@@ -61,6 +61,8 @@ substitutions:
   moving_window_ms: "1000"
   # A preset takes a moment to start moving the desk after it is sent.
   preset_start_window_ms: "3000"
+  # Pause between the M key and the number key when saving a height.
+  memory_key_gap: 500ms
 
 globals:
   - id: last_height
@@ -187,6 +189,44 @@ script:
                       else:
                         - switch.turn_on: switch_down
                         - switch.turn_off: switch_down
+  - id: press_memory_key
+    parameters:
+      position: int
+    then:
+      - lambda: |-
+          static const uint8_t KEYS[3][8] = {
+              {0x9b, 0x06, 0x02, 0x04, 0x00, 0xac, 0xa3, 0x9d},
+              {0x9b, 0x06, 0x02, 0x08, 0x00, 0xac, 0xa6, 0x9d},
+              {0x9b, 0x06, 0x02, 0x10, 0x00, 0xac, 0xac, 0x9d},
+          };
+          if (position < 1 || position > 3) return;
+          id(desk_uart).write_array(KEYS[position - 1], sizeof(KEYS[0]));
+          id(preset_sent_at) = millis();
+  # Stores the current height in the controller, overwriting that memory position.
+  - id: save_memory
+    parameters:
+      position: int
+    mode: single
+    then:
+      - if:
+          condition:
+            lambda: |-
+              const uint32_t now = millis();
+              const bool moving = id(last_moved_at) != 0 && now - id(last_moved_at) < ${moving_window_ms};
+              const bool starting = id(preset_sent_at) != 0 && now - id(preset_sent_at) < ${preset_start_window_ms};
+              return id(desk_height).has_state() && !moving && !starting && !id(switch_up).state && !id(switch_down).state;
+          then:
+            - uart.write:
+                id: desk_uart
+                data: [0x9b, 0x06, 0x02, 0x20, 0x00, 0xac, 0xb8, 0x9d]
+            - delay: ${memory_key_gap}
+            - script.execute:
+                id: press_memory_key
+                position: !lambda return position;
+          else:
+            - logger.log:
+                level: WARN
+                format: "Memory not saved: the desk is moving or its height is unknown"
   - id: move_to_target
     parameters:
       target: float
@@ -236,31 +276,49 @@ button:
     name: Memory 1
     on_press:
       - script.execute: cancel_manual_move
-      - uart.write:
-          id: desk_uart
-          data: [0x9b, 0x06, 0x02, 0x04, 0x00, 0xac, 0xa3, 0x9d]
-      - lambda: |-
-          id(preset_sent_at) = millis();
+      - script.execute:
+          id: press_memory_key
+          position: 1
   - platform: template
     id: preset_2
     name: Memory 2
     on_press:
       - script.execute: cancel_manual_move
-      - uart.write:
-          id: desk_uart
-          data: [0x9b, 0x06, 0x02, 0x08, 0x00, 0xac, 0xa6, 0x9d]
-      - lambda: |-
-          id(preset_sent_at) = millis();
+      - script.execute:
+          id: press_memory_key
+          position: 2
   - platform: template
     id: preset_3
     name: Memory 3
     on_press:
       - script.execute: cancel_manual_move
-      - uart.write:
-          id: desk_uart
-          data: [0x9b, 0x06, 0x02, 0x10, 0x00, 0xac, 0xac, 0x9d]
-      - lambda: |-
-          id(preset_sent_at) = millis();
+      - script.execute:
+          id: press_memory_key
+          position: 3
+  - platform: template
+    id: save_1
+    name: Save memory 1
+    entity_category: config
+    on_press:
+      - script.execute:
+          id: save_memory
+          position: 1
+  - platform: template
+    id: save_2
+    name: Save memory 2
+    entity_category: config
+    on_press:
+      - script.execute:
+          id: save_memory
+          position: 2
+  - platform: template
+    id: save_3
+    name: Save memory 3
+    entity_category: config
+    on_press:
+      - script.execute:
+          id: save_memory
+          position: 3
 
 binary_sensor:
   # Left: stop. Middle/right: up/down while held.

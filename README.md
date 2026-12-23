@@ -53,12 +53,15 @@ bin/desk status   # prints the height, e.g. "74.0 cm"
 bin/desk stand    # memory 2, 105 cm
 bin/desk sit      # memory 3, 74 cm
 bin/desk stop
+bin/desk save stand   # store the current height as the standing height (or: save sit)
 ```
+
+`save` overwrites the old height in the controller, and is refused while the desk moves.
 
 `stand` and `sit` return once the M5Stack accepts the command, not when the desk arrives.
 They are sent only if the height can be read, and never twice: without a reply the desk may
 already be moving. `status` and `stop` are retried. Errors go to stderr with exit code 1.
-The M5Stack only knows memory numbers; `BUTTONS` in `bin/desk` maps them to standing and sitting.
+The M5Stack only knows memory numbers; `MEMORY` in `bin/desk` maps them to standing and sitting.
 Set `DESK_URL` if the M5Stack is not at `http://192.168.0.15`.
 
 Tests run against a fake M5Stack, so the desk does not move:
@@ -77,6 +80,7 @@ curl -s http://$DESK/sensor/Desk%20height
 curl -s -X POST -H 'Content-Length: 0' http://$DESK/button/Memory%202/press   # 105 cm on this desk
 curl -s -X POST -H 'Content-Length: 0' http://$DESK/button/Memory%203/press   # 74 cm on this desk
 curl -s -X POST -H 'Content-Length: 0' http://$DESK/button/Stop/press
+curl -s -X POST -H 'Content-Length: 0' http://$DESK/button/Save%20memory%201/press   # overwrites it
 curl -s -X POST -H 'Content-Length: 0' "http://$DESK/number/Target%20height/set?value=100"
 ```
 

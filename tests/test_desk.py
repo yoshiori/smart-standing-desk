@@ -14,14 +14,17 @@ DESK = Path(__file__).resolve().parent.parent / "bin" / "desk"
 HEIGHT = "/sensor/Desk%20height"
 MEMORY_2 = "/button/Memory%202/press"
 MEMORY_3 = "/button/Memory%203/press"
+SAVE_2 = "/button/Save%20memory%202/press"
+SAVE_3 = "/button/Save%20memory%203/press"
 SHORT_TIMEOUT_S = 0.3
 
 
 class FakeDesk:
     """Answers like ESPHome's web_server and records what it was asked."""
 
-    def __init__(self, height=74, hang=()):
+    def __init__(self, height=74, hang=(), step=0):
         self.height = height
+        self.step = step  # how far the desk moves between two readings
         self.hang = list(hang)  # paths to leave unanswered, once per entry
         self.requests = []
         fake = self
@@ -41,6 +44,8 @@ class FakeDesk:
                     state = "NA" if fake.height is None else f"{fake.height:.1f} cm"
                     body = json.dumps({"id": "sensor/Desk height", "value": fake.height,
                                        "state": state}).encode()
+                    if fake.step:
+                        fake.height += fake.step
                 self.send_response(200)
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
@@ -64,7 +69,8 @@ class FakeDesk:
 
 
 def run_desk(url, *args):
-    env = {**os.environ, "DESK_URL": url, "DESK_TIMEOUT": str(SHORT_TIMEOUT_S)}
+    env = {**os.environ, "DESK_URL": url, "DESK_TIMEOUT": str(SHORT_TIMEOUT_S),
+           "DESK_SETTLE": "0.1"}
     return subprocess.run([sys.executable, str(DESK), *args], env=env, capture_output=True,
                           text=True, timeout=20)
 
@@ -130,6 +136,34 @@ class DeskTest(unittest.TestCase):
                 self.assertIn(url, out.stderr)
                 self.assertIn("red button", out.stderr)
                 self.assertNotIn("Traceback", out.stderr)
+
+    def test_save_stores_the_current_height_once(self):
+        for position, path in (("stand", SAVE_2), ("sit", SAVE_3)):
+            with self.subTest(position):
+                fake = self.fake(height=101.5)
+                out = run_desk(fake.url, "save", position)
+                self.assertEqual((out.returncode, out.stdout), (0, f"{position}: 101.5 cm\n"))
+                self.assertEqual(fake.presses(), [path])
+
+    def test_save_is_refused_while_the_desk_moves_or_is_unreadable(self):
+        for kwargs in ({"height": 80, "step": 1}, {"height": None}):
+            with self.subTest(kwargs):
+                fake = self.fake(**kwargs)
+                self.assertEqual(run_desk(fake.url, "save", "stand").returncode, 1)
+                self.assertEqual(fake.presses(), [])
+
+    def test_a_save_without_a_reply_is_not_sent_again(self):
+        fake = self.fake(hang=[SAVE_2])
+        out = run_desk(fake.url, "save", "stand")
+        self.assertEqual((out.returncode, out.stdout), (1, ""))
+        self.assertEqual(fake.presses(), [SAVE_2])
+
+    def test_save_needs_a_position_and_other_commands_take_none(self):
+        fake = self.fake()
+        for args in (("save",), ("save", "bed"), ("stand", "sit")):
+            with self.subTest(args):
+                self.assertEqual(run_desk(fake.url, *args).returncode, 2)
+        self.assertEqual(fake.requests, [])
 
     def test_an_unknown_command_is_a_usage_error(self):
         fake = self.fake()

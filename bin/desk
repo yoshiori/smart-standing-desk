@@ -1,17 +1,20 @@
 #!/usr/bin/env python3
-"""Move the standing desk over the LAN: desk status | stand | sit | stop"""
+"""Move the standing desk over the LAN: desk status | stand | sit | stop | save stand | save sit"""
 import argparse
 import http.client
 import json
 import os
 import sys
+import time
 import urllib.parse
 import urllib.request
 
 DEFAULT_URL = "http://192.168.0.15"
 DEFAULT_TIMEOUT_S = 3.0
 # Which of the control box's memory positions this desk uses for what.
-BUTTONS = {"stand": "Memory 2", "sit": "Memory 3"}
+MEMORY = {"stand": 2, "sit": 3}
+# The M5Stack silently ignores a save this soon after a move command (preset_start_window_ms).
+DEFAULT_SETTLE_S = 3.2
 # The M5Stack misses an occasional request while it redraws its screen.
 ATTEMPTS = 3
 
@@ -39,14 +42,24 @@ class Desk:
                             "check the GND wire and the LAN cable to the control box")
         return float(value)
 
-    def move(self, button):
+    def move(self, position):
         self.height()  # refuse to move a desk that cannot be read
         try:
-            self._press(button, attempts=1)
+            self._press(f"Memory {MEMORY[position]}", attempts=1)
         except DeskError as e:
             # A second press could reach a desk that is already moving.
             raise DeskError(f"{e}\nnot sent again: the desk may be moving, "
                             "check it with `desk status`") from e
+
+    def save(self, position, settle):
+        """Overwrite a memory position with the current height, and return that height."""
+        before = self.height()
+        time.sleep(settle)
+        height = self.height()
+        if height != before:
+            raise DeskError("not saved: the desk is moving; try again once it stops")
+        self._press(f"Save memory {MEMORY[position]}", attempts=1)
+        return height
 
     def stop(self):
         self._press("Stop", ATTEMPTS)
@@ -70,8 +83,15 @@ class Desk:
 
 def main():
     parser = argparse.ArgumentParser(prog="desk", description="Move the standing desk.")
-    parser.add_argument("command", choices=("status", "stand", "sit", "stop"))
-    command = parser.parse_args().command
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("status", help="print the height")
+    commands.add_parser("stand", help="move to the standing height")
+    commands.add_parser("sit", help="move to the sitting height")
+    commands.add_parser("stop", help="stop moving")
+    save = commands.add_parser("save", help="store the current height, replacing the old one")
+    save.add_argument("position", choices=MEMORY)
+    args = parser.parse_args()
+    command = args.command
     desk = Desk(os.environ.get("DESK_URL", DEFAULT_URL),
                 float(os.environ.get("DESK_TIMEOUT", DEFAULT_TIMEOUT_S)))
     try:
@@ -79,8 +99,11 @@ def main():
             print(f"{desk.height():.1f} cm")
         elif command == "stop":
             desk.stop()
+        elif command == "save":
+            settle = float(os.environ.get("DESK_SETTLE", DEFAULT_SETTLE_S))
+            print(f"{args.position}: {desk.save(args.position, settle):.1f} cm")
         else:
-            desk.move(BUTTONS[command])
+            desk.move(command)
     except DeskError as e:
         print(f"desk: {e}", file=sys.stderr)
         return 1
