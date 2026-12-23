@@ -58,6 +58,7 @@ bin/desk stop
 `stand` and `sit` return once the M5Stack accepts the command, not when the desk arrives.
 They are sent only if the height can be read, and never twice: without a reply the desk may
 already be moving. `status` and `stop` are retried. Errors go to stderr with exit code 1.
+The M5Stack only knows memory numbers; `BUTTONS` in `bin/desk` maps them to standing and sitting.
 Set `DESK_URL` if the M5Stack is not at `http://192.168.0.15`.
 
 Tests run against a fake M5Stack, so the desk does not move:
@@ -73,13 +74,15 @@ ESPHome `web_server` (v3). URLs use the entity names; POST needs a `Content-Leng
 ```sh
 DESK=192.168.0.15
 curl -s http://$DESK/sensor/Desk%20height
-curl -s -X POST -H 'Content-Length: 0' http://$DESK/button/Stand/press   # memory 2, 105 cm
-curl -s -X POST -H 'Content-Length: 0' http://$DESK/button/Sit/press     # memory 3, 74 cm
+curl -s -X POST -H 'Content-Length: 0' http://$DESK/button/Memory%202/press   # 105 cm on this desk
+curl -s -X POST -H 'Content-Length: 0' http://$DESK/button/Memory%203/press   # 74 cm on this desk
 curl -s -X POST -H 'Content-Length: 0' http://$DESK/button/Stop/press
 curl -s -X POST -H 'Content-Length: 0' "http://$DESK/number/Target%20height/set?value=100"
 ```
 
 Memory positions live in the controller, so they still work with the panel unplugged.
+The controller runs a preset to its end by itself, so Stop interrupts it with one brief up/down
+command against the movement. This was found by testing on this desk, not in any manual.
 The M5Stack's own buttons: left = stop, middle = up while held, right = down while held.
 
 ## Diagnostics

@@ -12,6 +12,8 @@ from pathlib import Path
 
 DESK = Path(__file__).resolve().parent.parent / "bin" / "desk"
 HEIGHT = "/sensor/Desk%20height"
+MEMORY_2 = "/button/Memory%202/press"
+MEMORY_3 = "/button/Memory%203/press"
 SHORT_TIMEOUT_S = 0.3
 
 
@@ -89,7 +91,7 @@ class DeskTest(unittest.TestCase):
         self.assertIn("GND", out.stderr)
 
     def test_moves_press_the_matching_button_once(self):
-        for command, path in (("stand", "/button/Stand/press"), ("sit", "/button/Sit/press")):
+        for command, path in (("stand", MEMORY_2), ("sit", MEMORY_3)):
             with self.subTest(command):
                 fake = self.fake()
                 self.assertEqual(run_desk(fake.url, command).returncode, 0)
@@ -101,10 +103,10 @@ class DeskTest(unittest.TestCase):
         self.assertEqual(fake.presses(), [])
 
     def test_a_move_without_a_reply_is_not_sent_again(self):
-        fake = self.fake(hang=["/button/Stand/press"])
+        fake = self.fake(hang=[MEMORY_2])
         out = run_desk(fake.url, "stand")
         self.assertEqual(out.returncode, 1)
-        self.assertEqual(fake.presses(), ["/button/Stand/press"])
+        self.assertEqual(fake.presses(), [MEMORY_2])
         self.assertIn("may be moving", out.stderr)
 
     def test_stop_is_sent_again_without_a_reply(self):

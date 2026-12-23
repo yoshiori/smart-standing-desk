@@ -13,7 +13,7 @@
 #
 # LAN API (ESPHome web_server, see https://esphome.io/web-api/):
 #   GET  /sensor/Desk%20height
-#   POST /button/Stand/press, /button/Sit/press, /button/Stop/press, /button/Memory%201/press
+#   POST /button/Memory%201/press (also 2 and 3), /button/Stop/press
 #   POST /number/Target%20height/set?value=100   (needs a Content-Length header)
 esphome:
   name: desk
@@ -57,6 +57,24 @@ substitutions:
   # The desk coasts after the last move command: about 2 cm going up, 1.4 cm going down.
   up_margin: "2.0"
   down_margin: "1.4"
+  # The height changes several times a second while the desk moves.
+  moving_window_ms: "1000"
+  # A preset takes a moment to start moving the desk after it is sent.
+  preset_start_window_ms: "3000"
+
+globals:
+  - id: last_height
+    type: float
+    initial_value: "NAN"
+  - id: moving_down
+    type: bool
+    initial_value: "false"
+  - id: last_moved_at
+    type: uint32_t
+    initial_value: "0"
+  - id: preset_sent_at
+    type: uint32_t
+    initial_value: "0"
 
 uart:
   - id: desk_uart
@@ -90,6 +108,13 @@ sensor:
     id: desk_height
     name: Desk height
     uart_id: desk_uart
+    on_value:
+      - lambda: |-
+          if (!std::isnan(id(last_height)) && x != id(last_height)) {
+            id(moving_down) = x < id(last_height);
+            id(last_moved_at) = millis();
+          }
+          id(last_height) = x;
 
 switch:
   - platform: gpio
@@ -128,15 +153,40 @@ script:
       - delay: 30s
       - script.execute: stop_desk
       - logger.log: "Move timeout: stopped"
+  # The controller runs a preset to its end by itself and ignores an "idle" frame, but like a
+  # key press on the original panel, a single up/down frame interrupts it. Send the one against
+  # the movement, and none to a desk at rest, which it would nudge.
   - id: stop_desk
     then:
       - script.stop: move_to_target
-      - switch.turn_off: switch_up
-      - switch.turn_off: switch_down
-      # Sending an "idle" frame interrupts a preset move.
-      - uart.write:
-          id: desk_uart
-          data: [0x9b, 0x06, 0x02, 0x00, 0x00, 0x6c, 0xa1, 0x9d]
+      - if:
+          condition:
+            or:
+              - switch.is_on: switch_up
+              - switch.is_on: switch_down
+          then:
+            - switch.turn_off: switch_up
+            - switch.turn_off: switch_down
+          else:
+            - if:
+                condition:
+                  lambda: |-
+                    const uint32_t now = millis();
+                    const bool moving = id(last_moved_at) != 0 && now - id(last_moved_at) < ${moving_window_ms};
+                    const bool starting = id(preset_sent_at) != 0 && now - id(preset_sent_at) < ${preset_start_window_ms};
+                    // Not moving yet: the direction is unknown, so prefer up, away from the user's legs.
+                    if (!moving) id(moving_down) = true;
+                    return moving || starting;
+                then:
+                  - if:
+                      condition:
+                        lambda: return id(moving_down);
+                      then:
+                        - switch.turn_on: switch_up
+                        - switch.turn_off: switch_up
+                      else:
+                        - switch.turn_on: switch_down
+                        - switch.turn_off: switch_down
   - id: move_to_target
     parameters:
       target: float
@@ -180,7 +230,7 @@ button:
     on_press:
       - script.execute: stop_desk
   # Memory positions are stored in the controller, so they work without the panel.
-  # This desk: memory 2 = standing (105 cm), memory 3 = sitting (74 cm). Memory 4 is unused.
+  # What each position is for is up to the caller (see bin/desk).
   - platform: template
     id: preset_1
     name: Memory 1
@@ -189,22 +239,28 @@ button:
       - uart.write:
           id: desk_uart
           data: [0x9b, 0x06, 0x02, 0x04, 0x00, 0xac, 0xa3, 0x9d]
+      - lambda: |-
+          id(preset_sent_at) = millis();
   - platform: template
-    id: stand
-    name: Stand
+    id: preset_2
+    name: Memory 2
     on_press:
       - script.execute: cancel_manual_move
       - uart.write:
           id: desk_uart
           data: [0x9b, 0x06, 0x02, 0x08, 0x00, 0xac, 0xa6, 0x9d]
+      - lambda: |-
+          id(preset_sent_at) = millis();
   - platform: template
-    id: sit
-    name: Sit
+    id: preset_3
+    name: Memory 3
     on_press:
       - script.execute: cancel_manual_move
       - uart.write:
           id: desk_uart
           data: [0x9b, 0x06, 0x02, 0x10, 0x00, 0xac, 0xac, 0x9d]
+      - lambda: |-
+          id(preset_sent_at) = millis();
 
 binary_sensor:
   # Left: stop. Middle/right: up/down while held.

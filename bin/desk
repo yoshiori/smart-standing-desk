@@ -5,10 +5,13 @@ import http.client
 import json
 import os
 import sys
+import urllib.parse
 import urllib.request
 
 DEFAULT_URL = "http://192.168.0.15"
 DEFAULT_TIMEOUT_S = 3.0
+# Which of the control box's memory positions this desk uses for what.
+BUTTONS = {"stand": "Memory 2", "sit": "Memory 3"}
 # The M5Stack misses an occasional request while it redraws its screen.
 ATTEMPTS = 3
 
@@ -49,7 +52,7 @@ class Desk:
         self._press("Stop", ATTEMPTS)
 
     def _press(self, button, attempts):
-        self._request("POST", f"/button/{button}/press", attempts)
+        self._request("POST", f"/button/{urllib.parse.quote(button)}/press", attempts)
 
     def _request(self, method, path, attempts):
         # ESPHome rejects a POST without Content-Length, which an empty body adds.
@@ -77,7 +80,7 @@ def main():
         elif command == "stop":
             desk.stop()
         else:
-            desk.move(command.capitalize())
+            desk.move(BUTTONS[command])
     except DeskError as e:
         print(f"desk: {e}", file=sys.stderr)
         return 1
