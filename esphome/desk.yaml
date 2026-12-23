@@ -2,8 +2,9 @@
 # The original control panel is unplugged; this device is the only thing driving the bus.
 #
 # Wiring (RJ45 pin -> M5Stack):
-#   4 (wake, held HIGH) <- G5 (GPIO5)
-#   5 (controller TX)   -> R2 (GPIO16)
+#   4 (wake, held HIGH after boot) <- G5 (GPIO5)
+#   5 (controller TX)   -> R2 (GPIO16), through a diode (cathode to the RJ45 side)
+#                          so the controller's 5V never reaches the ESP32
 #   6 (to controller)   <- T2 (GPIO17)
 #   7 (GND)             -- G
 #
@@ -16,6 +17,13 @@
 esphome:
   name: desk
   friendly_name: Desk
+  # The controller sends the height only when it wakes up or moves. If just the M5Stack
+  # reboots, the controller is still awake and the height stays unknown, so make it wake again.
+  on_boot:
+    then:
+      - switch.turn_off: wake_line
+      - delay: ${wake_reset_time}
+      - switch.turn_on: wake_line
 
 esp32:
   board: m5stack-core-esp32
@@ -42,6 +50,7 @@ web_server:
   version: 3
 
 substitutions:
+  wake_reset_time: 3s
   min_height: "74"
   max_height: "123"
   # The desk coasts after the last move command: about 2 cm going up, 1.4 cm going down.
@@ -51,7 +60,12 @@ substitutions:
 uart:
   - id: desk_uart
     baud_rate: 9600
-    rx_pin: GPIO16
+    # The diode only pulls the line down; the pull-up supplies the HIGH level.
+    rx_pin:
+      number: GPIO16
+      mode:
+        input: true
+        pullup: true
     tx_pin: GPIO17
 
 output:
@@ -81,7 +95,7 @@ switch:
     id: wake_line
     name: Wake line
     pin: GPIO5
-    restore_mode: ALWAYS_ON
+    restore_mode: ALWAYS_OFF  # on_boot raises it
     entity_category: config
   - platform: uart
     id: switch_up

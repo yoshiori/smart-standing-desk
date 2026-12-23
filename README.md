@@ -1,7 +1,7 @@
 # smart-standing-desk
 
 Control a FlexiSpot EN1B standing desk from the LAN with an M5Stack Core running ESPHome,
-so that agents (Hermes, Claude Code) can make me stand up at the right moments.
+so that answering a stand-coach nudge moves the desk.
 
 The desk's controller box (label `E1B-JA`) speaks the same RJ45 UART protocol as the
 desks supported by [iMicknl/LoctekMotion_IoT](https://github.com/iMicknl/LoctekMotion_IoT).
@@ -17,13 +17,15 @@ line at 5V and the M5Stack's commands are ignored.
 | RJ45 pin | Role | M5Stack |
 |---|---|---|
 | 4 | Wake line: controller listens only while HIGH | G5 (GPIO5), held HIGH |
-| 5 | Controller TX (height frames), 5V | R2 (GPIO16) |
+| 5 | Controller TX (height frames), 5V | R2 (GPIO16), through a diode |
 | 6 | Commands to the controller, 5V | T2 (GPIO17) |
 | 7 | GND | G |
 | 8 | +5V | not connected (M5Stack is powered over USB) |
 
-Pins 5 and 6 are 5V signals wired straight to 3.3V ESP32 pins, without a level shifter.
-This is outside the ESP32 spec; it works on a spare M5Stack.
+Pin 5 carries 5V, which is outside the ESP32 spec, so a small signal diode sits in that wire
+with its cathode (the band) on the RJ45 side. It only lets the controller pull the line down;
+GPIO16's internal pull-up supplies the HIGH level. Pins 4 and 6 are driven by the M5Stack at
+3.3V, which the controller accepts.
 
 ## Setup
 
