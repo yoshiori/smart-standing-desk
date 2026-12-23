@@ -1,0 +1,88 @@
+#!/usr/bin/env python3
+"""Move the standing desk over the LAN: desk status | stand | sit | stop"""
+import argparse
+import http.client
+import json
+import os
+import sys
+import urllib.request
+
+DEFAULT_URL = "http://192.168.0.15"
+DEFAULT_TIMEOUT_S = 3.0
+# The M5Stack misses an occasional request while it redraws its screen.
+ATTEMPTS = 3
+
+# The desk is on the LAN, so a proxy from the environment must not get in the way.
+opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+class DeskError(Exception):
+    pass
+
+
+class Desk:
+    def __init__(self, url, timeout):
+        self.url = url.rstrip("/")
+        self.timeout = timeout
+
+    def height(self):
+        reply = self._request("GET", "/sensor/Desk%20height", ATTEMPTS)
+        try:
+            value = json.loads(reply)["value"]
+        except (ValueError, KeyError, TypeError) as e:
+            raise DeskError(f"unexpected reply from {self.url}: {reply[:80]!r}") from e
+        if value is None:
+            raise DeskError("the M5Stack answers but does not know the height; "
+                            "check the GND wire and the LAN cable to the control box")
+        return float(value)
+
+    def move(self, button):
+        self.height()  # refuse to move a desk that cannot be read
+        try:
+            self._press(button, attempts=1)
+        except DeskError as e:
+            # A second press could reach a desk that is already moving.
+            raise DeskError(f"{e}\nnot sent again: the desk may be moving, "
+                            "check it with `desk status`") from e
+
+    def stop(self):
+        self._press("Stop", ATTEMPTS)
+
+    def _press(self, button, attempts):
+        self._request("POST", f"/button/{button}/press", attempts)
+
+    def _request(self, method, path, attempts):
+        # ESPHome rejects a POST without Content-Length, which an empty body adds.
+        body = b"" if method == "POST" else None
+        request = urllib.request.Request(self.url + path, data=body, method=method)
+        for attempt in range(1, attempts + 1):
+            try:
+                with opener.open(request, timeout=self.timeout) as response:
+                    return response.read()
+            except (OSError, http.client.HTTPException) as e:
+                if attempt == attempts:
+                    raise DeskError(f"no usable reply from {self.url} ({e}); if the M5Stack lost "
+                                    "power, press its red button once") from e
+
+
+def main():
+    parser = argparse.ArgumentParser(prog="desk", description="Move the standing desk.")
+    parser.add_argument("command", choices=("status", "stand", "sit", "stop"))
+    command = parser.parse_args().command
+    desk = Desk(os.environ.get("DESK_URL", DEFAULT_URL),
+                float(os.environ.get("DESK_TIMEOUT", DEFAULT_TIMEOUT_S)))
+    try:
+        if command == "status":
+            print(f"{desk.height():.1f} cm")
+        elif command == "stop":
+            desk.stop()
+        else:
+            desk.move(command.capitalize())
+    except DeskError as e:
+        print(f"desk: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

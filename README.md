@@ -44,6 +44,28 @@ esphome run --device /dev/ttyUSB0 esphome/desk.yaml     # first flash over USB
 esphome run esphome/desk.yaml                            # later: over the air
 ```
 
+## The `desk` command
+
+Needs only Python 3 (standard library).
+
+```sh
+bin/desk status   # prints the height, e.g. "74.0 cm"
+bin/desk stand    # memory 2, 105 cm
+bin/desk sit      # memory 3, 74 cm
+bin/desk stop
+```
+
+`stand` and `sit` return once the M5Stack accepts the command, not when the desk arrives.
+They are sent only if the height can be read, and never twice: without a reply the desk may
+already be moving. `status` and `stop` are retried. Errors go to stderr with exit code 1.
+Set `DESK_URL` if the M5Stack is not at `http://192.168.0.15`.
+
+Tests run against a fake M5Stack, so the desk does not move:
+
+```sh
+python3 -m unittest discover -s tests
+```
+
 ## LAN API
 
 ESPHome `web_server` (v3). URLs use the entity names; POST needs a `Content-Length` header.
