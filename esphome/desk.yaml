@@ -7,7 +7,7 @@
 #                          so the controller's 5V never reaches the ESP32
 #   6 (to controller)   <- T2 (GPIO17)
 #   7 (GND)             -- G
-#   8 (+5V)             -> 5V (powers the M5Stack; never connect USB at the same time)
+#   8 (+5V)             -- not connected: the M5Stack runs on USB, and its battery feeds the 5V pin
 #
 # Move commands repeat every 40ms, close to the original panel (every 30-50ms).
 #
@@ -82,8 +82,7 @@ light:
   - platform: monochromatic
     id: backlight
     output: backlight_pwm
-    # Mounted under the desk, where nobody sees the screen: save the desk's 5V supply.
-    restore_mode: ALWAYS_OFF
+    restore_mode: ALWAYS_ON
     internal: true
 
 sensor:
