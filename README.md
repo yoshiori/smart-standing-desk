@@ -20,12 +20,17 @@ line at 5V and the M5Stack's commands are ignored.
 | 5 | Controller TX (height frames), 5V | R2 (GPIO16), through a diode |
 | 6 | Commands to the controller, 5V | T2 (GPIO17) |
 | 7 | GND | G |
-| 8 | +5V | not connected (M5Stack is powered over USB) |
+| 8 | +5V | 5V (powers the M5Stack) |
 
 Pin 5 carries 5V, which is outside the ESP32 spec, so a small signal diode sits in that wire
 with its cathode (the band) on the RJ45 side. It only lets the controller pull the line down;
 GPIO16's internal pull-up supplies the HIGH level. Pins 4 and 6 are driven by the M5Stack at
 3.3V, which the controller accepts.
+
+The desk powers the M5Stack through pin 8, so both lose power together. **Never connect USB
+while pin 8 is wired**: that joins two 5V supplies. To flash over USB, unplug the LAN cable
+first. The M5Stack's internal battery must be absent too, since its 5V comes out on the same pin.
+After a power cut the M5Stack comes back by itself, but it can take about a minute.
 
 ## Setup
 
