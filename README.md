@@ -18,7 +18,10 @@ line at 5V and the M5Stack's commands are ignored.
 
 - FlexiSpot EN1B, controller `E1B-JA`
 - M5Stack Core (Basic / Gray, ESP32)
-- RJ45 splitter (all 8 wires in parallel), two LAN cables, RJ45-to-screw-terminal adapter
+- LAN cable (straight-through, all 8 wires), RJ45-to-screw-terminal adapter
+- Small signal diode (for pin 5), jumper wires, USB power supply
+
+No RJ45 splitter is needed, since the original control panel is unplugged.
 
 | RJ45 pin | Role | M5Stack |
 |---|---|---|
